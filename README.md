@@ -52,7 +52,7 @@ Add `--json` before the group for one JSON object out. Exit codes: 0 done, 1 err
 
 ```bash
 python3 -m venv ~/.cli-anything-servicem8
-~/.cli-anything-servicem8/bin/pip install https://github.com/tradies-success-academy/cli-anything-servicem8/archive/refs/tags/v0.1.0.tar.gz
+~/.cli-anything-servicem8/bin/python -m pip install https://github.com/tradies-success-academy/cli-anything-servicem8/releases/download/v0.1.0/cli_anything_servicem8-0.1.0-py3-none-any.whl
 ```
 
 Store your key (ServiceM8, Settings, API Keys) in your Mac keychain, in your own Terminal. It asks twice and

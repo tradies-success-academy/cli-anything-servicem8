@@ -4,15 +4,18 @@
 error, so an agent can always parse the result. Exit codes:
 
   0  done
-  1  error (nothing changed)
-  3  a write was NOT sent because --confirm was missing (dry run)
+  1  error
+  2  the command was typed wrong (unknown option, value out of range)
+  3  a write was NOT sent: this was its preview
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
+import time
 import unicodedata
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -29,10 +32,17 @@ EXIT_ERROR = 1
 EXIT_DRY_RUN = 3
 
 
+_HIDDEN = ("Cc", "Cf", "Zl", "Zp")
+
+
 def _dump(obj: Any) -> str:
-    # ensure_ascii escapes control, bidi and zero-width characters, so record text
-    # cannot hide or reorder anything in what an agent or a person reads.
-    return json.dumps(obj, indent=2, default=str, ensure_ascii=True)
+    """JSON with names kept readable (Zoë stays Zoë) but every control, bidi, zero-width and
+    line-separator character escaped, so record text cannot hide or reorder what is read."""
+    text = json.dumps(obj, indent=2, default=str, ensure_ascii=False)
+    return "".join(
+        ch if ch == "\n" or unicodedata.category(ch) not in _HIDDEN else "\\u%04x" % ord(ch)
+        for ch in text
+    )
 
 
 def _clean(value: Any) -> str:
@@ -41,7 +51,7 @@ def _clean(value: Any) -> str:
     if value is None:
         return ""
     text = str(value)
-    text = "".join(" " if unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") else ch for ch in text)
+    text = "".join(" " if unicodedata.category(ch) in _HIDDEN else ch for ch in text)
     return text.strip()
 
 
@@ -70,7 +80,7 @@ def emit_list(rows: List[Dict[str, Any]], columns: Sequence[str], extra: Optiona
     click.echo(f"\n{len(rows)} shown.")
     if extra:
         for k, v in extra.items():
-            click.echo(f"{k}: {v}")
+            click.echo(f"{_clean(k)}: {_clean(v)}")
 
 
 def emit_record(rec: Dict[str, Any], extra: Optional[Dict[str, Any]] = None) -> None:
@@ -82,10 +92,10 @@ def emit_record(rec: Dict[str, Any], extra: Optional[Dict[str, Any]] = None) -> 
         return
     for k, v in rec.items():
         if isinstance(v, (list, dict)):
-            click.echo(f"{k}:")
+            click.echo(f"{_clean(k)}:")
             click.echo("  " + _dump(v).replace("\n", "\n  "))
         else:
-            click.echo(f"{k}: {_clean(v)}")
+            click.echo(f"{_clean(k)}: {_clean(v)}")
     if extra:
         for k, v in extra.items():
             click.echo(f"{k}: {_clean(v)}")
@@ -118,12 +128,47 @@ def fail(message: str, status: int = 0, detail: Any = None) -> None:
     sys.exit(EXIT_ERROR)
 
 
-def gate(confirm: Optional[str], summary: str, method: str, path: str, body: Dict[str, Any]) -> None:
-    """Return only when --confirm carries this exact change's token. Otherwise print the
-    preview (exit 3) or refuse a token that belongs to a different change (exit 1)."""
+def _used_tokens_file() -> str:
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    return os.path.join(base, "cli-anything-servicem8", "used-tokens")
+
+
+def _token_used(token: str) -> bool:
+    try:
+        with open(_used_tokens_file(), encoding="utf-8") as fh:
+            return any(line.split(" ")[0] == token for line in fh)
+    except OSError:
+        return False
+
+
+def mark_token_used(token: str) -> None:
+    """Remember a sent token (a hash of the change, nothing secret), so the same
+    confirmed command cannot send the same change a second time."""
+    path = _used_tokens_file()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        lines = []
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as fh:
+                lines = fh.read().splitlines()[-999:]
+        lines.append(f"{token} {int(time.time())}")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+    except OSError:
+        pass
+
+
+def gate(confirm: Optional[str], summary: str, method: str, path: str, body: Dict[str, Any]) -> Optional[str]:
+    """Return the token only when --confirm carries this exact change's token and it has not
+    been sent before. Otherwise print the preview (exit 3) or refuse (exit 1)."""
     token = confirm_token(method, path, body, summary)
     if confirm == token:
-        return
+        if _token_used(token):
+            fail(
+                "This exact change was already sent once with that token, so it was not sent again. "
+                "Check ServiceM8 first. If it really needs doing twice, preview it again and change the wording."
+            )
+        return token
     if confirm:
         fail(
             "That --confirm token does not match this change. Something differs from the preview "

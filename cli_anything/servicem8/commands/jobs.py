@@ -7,7 +7,7 @@ import click
 from cli_anything.servicem8.core import session
 from cli_anything.servicem8.core.client import UUID_RE, ServiceM8Error, check_uuid
 from cli_anything.servicem8.commands.common import (
-    JOB_FIELDS, confirm_option, fields_option, handled, readback, scan_info,
+    JOB_FIELDS, confirm_option, fields_option, handled, readback, send, scan_info,
 )
 from cli_anything.servicem8.utils import output
 
@@ -103,7 +103,8 @@ def find_jobs(text, status, limit, scan, fields):
             if len(hits) >= limit:
                 break
     keep = None if fields == "all" else JOB_FIELDS
-    extra = scan_info(scanned, scan) if len(hits) < limit else {"scanned": scanned}
+    extra = scan_info(scanned, scan) if len(hits) < limit else {
+        "scanned": scanned, "truncated": f"Stopped at {limit} matches. Raise --limit or search more narrowly."}
     if companies_scanned >= scan:
         extra["warning"] = (extra.get("warning", "") + f" Customer names were matched against the first {scan} customers only.").strip()
     extra["api_calls"] = c.calls
@@ -136,8 +137,8 @@ def create_job(status, company_uuid, job_address, job_description, job_date, con
     c = session.client()
     if company_uuid:
         c.get_record("company", body["company_uuid"])  # fail early on a wrong customer
-    output.gate(confirm, f"create a {status} job", "POST", "/job.json", body)
-    new_uuid = c.create("job", body)
+    token = output.gate(confirm, f"create a {status} job", "POST", "/job.json", body)
+    new_uuid = send(token, lambda: c.create("job", body))
     rec = readback(lambda: c.get_record("job", new_uuid), f"job {new_uuid}")
     if rec is not None:
         output.emit_ok(f"created job {rec.get('generated_job_id') or new_uuid}", session.pick(rec, JOB_FIELDS))
@@ -157,13 +158,13 @@ def set_status(job, status, confirm):
         output.emit_ok(f"job {rec.get('generated_job_id')} is already {status}; nothing sent", {"uuid": uuid, "status": status})
         return
     body = {"status": status}
-    output.gate(
+    token = output.gate(
         confirm,
         f"move job {rec.get('generated_job_id')} ({rec.get('job_address') or 'no address'}) from {before} to {status}",
         "POST", f"/job/{uuid}.json", body,
     )
     c = session.client()
-    c.update("job", uuid, body)
+    send(token, lambda: c.update("job", uuid, body))
     after = readback(lambda: c.get_record("job", uuid), f"the status change on job {rec.get('generated_job_id')}")
     if after is None:
         return

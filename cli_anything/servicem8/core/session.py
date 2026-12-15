@@ -15,7 +15,7 @@ _client = None  # type: Optional[ServiceM8Client]
 key_source = ""
 
 JOB_STATUSES = ("Quote", "Work Order", "Unsuccessful", "Completed")
-DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}\Z")
 
 
 def set_factory(factory: Optional[Callable[[], ServiceM8Client]]) -> None:

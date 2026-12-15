@@ -15,6 +15,11 @@ from cli_anything.servicem8.tests.fake_servicem8 import FakeServiceM8
 from cli_anything.servicem8.utils import output
 
 
+@pytest.fixture(autouse=True)
+def own_cache(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+
+
 @pytest.fixture
 def fake(monkeypatch):
     f = FakeServiceM8()
@@ -421,3 +426,63 @@ def test_repl_keeps_json_and_survives_errors(fake, monkeypatch):
     assert res.exit_code == 0
     assert '"generated_job_id": "1"' in res.output
     assert res.output.count("cli-anything-servicem8 0.1.0.") == 1
+
+
+def test_a_confirmed_write_cannot_be_sent_twice(fake):
+    fake.add("job", status="Quote", generated_job_id="1")
+    res, out = run("notes", "add", "1", "--text", "Rang")
+    token = out["confirm_token"]
+    assert run("notes", "add", "1", "--text", "Rang", "--confirm", token)[0].exit_code == 0
+    res, out = run("notes", "add", "1", "--text", "Rang", "--confirm", token)
+    assert res.exit_code == 1 and "already sent once" in out["error"]["message"]
+    assert len(fake.tables["note"]) == 1
+
+
+def test_a_refused_write_keeps_its_token(fake):
+    fake.add("job", status="Quote", generated_job_id="1")
+    res, out = run("notes", "add", "1", "--text", "Rang")
+    token = out["confirm_token"]
+    real = fake.__call__
+    def refuse_post(method, url, headers, body, timeout):
+        if method == "POST":
+            return 400, {}, b'{"message":"bad"}'
+        return real(method, url, headers, body, timeout)
+    session.set_factory(lambda: ServiceM8Client("test-key", transport=refuse_post, sleep=lambda s: None, min_interval=0))
+    assert run("notes", "add", "1", "--text", "Rang", "--confirm", token)[0].exit_code == 1
+    session.set_factory(lambda: ServiceM8Client("test-key", transport=fake, sleep=lambda s: None, min_interval=0))
+    assert run("notes", "add", "1", "--text", "Rang", "--confirm", token)[0].exit_code == 0
+
+
+def test_usage_errors_are_json_with_exit_2(fake):
+    import subprocess, sys
+    r = subprocess.run([sys.executable, "-m", "cli_anything.servicem8", "--json", "jobs", "list", "--limit", "0"],
+                       capture_output=True, text=True)
+    assert r.returncode == 2
+    assert json.loads(r.stderr)["error"]["usage"] is True
+
+
+def test_key_with_a_trailing_newline_is_refused():
+    with pytest.raises(ServiceM8Error):
+        ServiceM8Client("abcdefgh\n")
+
+
+def test_hidden_characters_are_escaped_in_json_but_names_stay_readable(fake):
+    fake.add("job", status="Quote", generated_job_id="1", job_address="Zo\u00eb's \u202eplace\x7f")
+    res = CliRunner().invoke(cli, ["--json", "jobs", "list"])
+    assert "Zo\u00eb" in res.output
+    assert "\u202e" not in res.output and "\\u202e" in res.output
+    assert "\x7f" not in res.output
+
+
+def test_list_extras_are_cleaned_in_human_output(fake):
+    j = fake.add("job", status="Quote", generated_job_id="1\x1b]0;pwned\x07")
+    fake.add("note", related_object_uuid=j["uuid"], note="hi")
+    res = CliRunner().invoke(cli, ["notes", "list", j["uuid"]])
+    assert "\x1b" not in res.output and "\x07" not in res.output
+
+
+def test_truncation_is_reported(fake):
+    for i in range(5):
+        fake.add("task", name=f"t{i}", due_date="2026-12-20", task_complete="0")
+    res, out = run("tasks", "list", "--limit", "2")
+    assert out["matched"] == 5 and "Showing 2 of 5" in out["truncated"]

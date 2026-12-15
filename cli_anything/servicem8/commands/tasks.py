@@ -7,7 +7,7 @@ import click
 from cli_anything.servicem8.core import session
 from cli_anything.servicem8.core.client import ServiceM8Error, check_uuid
 from cli_anything.servicem8.commands.common import (
-    TASK_FIELDS, blank_date, confirm_option, fields_option, handled, is_one, readback, scan_info,
+    TASK_FIELDS, blank_date, confirm_option, fields_option, handled, is_one, readback, send, scan_info,
 )
 from cli_anything.servicem8.commands.jobs import _resolve_job
 from cli_anything.servicem8.utils import output
@@ -50,6 +50,9 @@ def list_tasks(job, only_open, overdue, limit, scan, fields):
         rows.append(r)
     rows.sort(key=lambda r: "9999" if blank_date(r.get("due_date")) else r["due_date"][:10])
     extra.update(scan_info(scanned, scan))
+    extra["matched"] = len(rows)
+    if len(rows) > limit:
+        extra["truncated"] = f"Showing {limit} of {len(rows)}. Raise --limit to see more."
     output.emit_list(session.shape(rows[:limit], None if fields == "all" else TASK_FIELDS), LIST_COLUMNS, extra)
 
 
@@ -78,12 +81,12 @@ def add_task(job, name, due, details, staff_uuid, confirm):
     if staff_uuid:
         body["assigned_to_staff_uuid"] = check_uuid(staff_uuid, "--assign")
         c.get_record("staff", body["assigned_to_staff_uuid"])
-    output.gate(
+    token = output.gate(
         confirm,
         f"add task '{name}' to job {rec.get('generated_job_id')} ({rec.get('job_address') or 'no address'})",
         "POST", "/task.json", body,
     )
-    new_uuid = c.create("task", body)
+    new_uuid = send(token, lambda: c.create("task", body))
     back = readback(lambda: c.get_record("task", new_uuid), f"task {new_uuid}")
     if back is None:
         return

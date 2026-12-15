@@ -55,9 +55,12 @@ def list_bookings(date_from, date_to, staff_uuid, with_jobs, limit, fields):
         if is_one(r.get("activity_was_scheduled")):
             rows.append(r)
     rows.sort(key=lambda r: r.get("start_date") or "")
+    matched = len(rows)
     rows = rows[:limit]
     shaped = session.shape(rows, None if fields == "all" else ACTIVITY_FIELDS)
-    extra = {"from": start.isoformat(), "to": end.isoformat()}
+    extra = {"from": start.isoformat(), "to": end.isoformat(), "matched": matched}
+    if matched > limit:
+        extra["truncated"] = f"Showing {limit} of {matched}. Raise --limit to see more."
     if with_jobs:
         cache = {}
         unresolved = 0

@@ -6,7 +6,7 @@ import click
 
 from cli_anything.servicem8.core import session
 from cli_anything.servicem8.core.client import ServiceM8Error
-from cli_anything.servicem8.commands.common import NOTE_FIELDS, confirm_option, fields_option, handled, readback
+from cli_anything.servicem8.commands.common import NOTE_FIELDS, confirm_option, fields_option, handled, readback, send
 from cli_anything.servicem8.commands.jobs import _resolve_job
 from cli_anything.servicem8.utils import output
 
@@ -48,13 +48,13 @@ def add_note(job, text, confirm):
         raise ServiceM8Error(0, f"--text can be at most {MAX_NOTE} characters")
     rec = _resolve_job(job)
     body = {"related_object": "job", "related_object_uuid": rec["uuid"], "note": text}
-    output.gate(
+    token = output.gate(
         confirm,
         f"add a note to job {rec.get('generated_job_id')} ({rec.get('job_address') or 'no address'})",
         "POST", "/note.json", body,
     )
     c = session.client()
-    new_uuid = c.create("note", body)
+    new_uuid = send(token, lambda: c.create("note", body))
     back = readback(lambda: c.list_records("note", [("uuid", "eq", new_uuid)], limit=1), f"note {new_uuid}")
     if back is None:
         return

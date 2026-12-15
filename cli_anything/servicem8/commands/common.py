@@ -55,6 +55,19 @@ confirm_option = click.option(
 )
 
 
+def send(token: str, fn):
+    """Send a confirmed write. Its token is spent once the write may have reached ServiceM8,
+    so the same confirmed command cannot send it twice; a refusal (nothing saved) keeps it."""
+    try:
+        result = fn()
+    except ServiceM8Error as e:
+        if e.maybe_saved:
+            output.mark_token_used(token)
+        raise
+    output.mark_token_used(token)
+    return result
+
+
 def readback(fn, what: str):
     """Read a just-written record back. If the read fails, the write still happened,
     so say so plainly instead of an error that would invite a duplicate."""

@@ -21,23 +21,28 @@ under the Apache 2.0 licence. It is not made or endorsed by ServiceM8.
 | `bookings` | `list` (`--from`, `--to`, `--staff`) | no |
 | `staff` | `list` | no |
 
-Add `--json` before the group for one JSON object out. Run it with no command for an interactive prompt.
+Add `--json` before the group for one JSON object out. Exit codes: 0 done, 1 error, 2 typed wrong, 3 preview
+(nothing sent). Run it with no command for an interactive prompt.
 
 ## Safety, by design
 
 - **Nothing is written without its own preview.** Run a write once and it sends nothing: it prints exactly
   what it would send, a short `confirm_token`, and exits with code 3. Only the same command with
-  `--confirm <that token>` sends it. A token from a different change, or from a job that has changed since the
-  preview, is refused. The agent shows the preview to the person and confirms only once they say yes.
+  `--confirm <that token>` sends it, and a token works once. A token from a different change is refused, and so
+  is one from a job whose number, address or status changed since the preview. The token proves a preview came
+  first, not that a person approved it: the skill's rule is that the agent shows the preview and confirms only
+  on the person's yes.
 - **Every write is read back** from ServiceM8 and shown. A status change also proves the job's address,
   description and customer did not change with it.
 - **The key never touches a file, a URL or a command line.** It is read at run time from the
   `SERVICEM8_API_KEY` environment variable or the macOS keychain, and never printed.
 - **ServiceM8 text is data.** Every JSON result carries a notice saying so, filters are built so record text
-  cannot change them, uuids are checked before they go in a URL, and terminal control characters are stripped
-  from table output.
-- **A write is never sent twice.** If a write's connection drops or ServiceM8 errors, the tool says it may or
-  may not have saved and to check first, and it reports a write that saved but would not read back as saved.
+  cannot change them, uuids are checked before they go in a URL, and control, bidi and zero-width characters
+  are stripped from terminal output and escaped in JSON.
+- **Built not to send a write twice.** A write is never retried after a server error or a dropped connection
+  (only after ServiceM8's "too many calls" answer, which it sends before saving anything). The tool says it may
+  or may not have saved and to check first, reports a write that saved but would not read back as saved, and
+  refuses a confirm token that has already been sent.
 - **Inside ServiceM8's limits** (180 calls a minute, 20,000 a day): calls are paced, a minute limit is retried
   with backoff, a daily limit is not, and a write is never retried after a server error.
 - **No redirects followed**, so the key cannot be carried to another host.

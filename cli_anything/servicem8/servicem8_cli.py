@@ -71,7 +71,10 @@ def _repl(default_json: bool = False) -> None:
             except SystemExit:
                 pass
             except click.ClickException as e:
-                e.show()
+                if output.USE_JSON:
+                    click.echo(output._dump({"ok": False, "error": {"message": e.format_message(), "usage": True}}), err=True)
+                else:
+                    e.show()
             except click.exceptions.Abort:
                 pass
             except Exception as e:  # one bad call never ends the session, and never shows internals
@@ -83,7 +86,16 @@ def _repl(default_json: bool = False) -> None:
 
 def main() -> None:
     try:
-        cli(prog_name="cli-anything-servicem8")
+        cli.main(prog_name="cli-anything-servicem8", standalone_mode=False)
+    except click.exceptions.Abort:
+        sys.exit(1)
+    except click.ClickException as e:
+        # Typed wrong. With --json the agent still gets one JSON object.
+        if "--json" in sys.argv[1:2] or output.USE_JSON:
+            click.echo(output._dump({"ok": False, "error": {"message": e.format_message(), "usage": True}}), err=True)
+        else:
+            e.show()
+        sys.exit(e.exit_code)
     except SystemExit:
         raise
     except Exception as e:  # never print a traceback: it could carry request headers

@@ -35,10 +35,10 @@ MIN_INTERVAL = 0.35
 MAX_RETRIES = 3
 MAX_PAGES = 200
 
-KEY_RE = re.compile(r"^[A-Za-z0-9._~+/=-]{8,256}$")
-UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
-FIELD_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
-OBJECT_RE = re.compile(r"^[a-z]{2,40}$")
+KEY_RE = re.compile(r"^[A-Za-z0-9._~+/=-]{8,256}\Z")
+UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\Z")
+FIELD_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}\Z")
+OBJECT_RE = re.compile(r"^[a-z]{2,40}\Z")
 OPERATORS = ("eq", "ne", "gt", "lt")
 
 # (method, url, headers, body, timeout) -> (status, headers lower-cased, body bytes)
@@ -46,11 +46,12 @@ Transport = Callable[[str, str, Dict[str, str], Optional[bytes], float], Tuple[i
 
 
 class ServiceM8Error(Exception):
-    def __init__(self, status: int, message: str, detail: Any = None):
+    def __init__(self, status: int, message: str, detail: Any = None, maybe_saved: bool = False):
         super().__init__(f"HTTP {status}: {message}" if status else message)
         self.status = status
         self.message = message
         self.detail = detail
+        self.maybe_saved = maybe_saved
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -76,13 +77,22 @@ def urllib_transport(method: str, url: str, headers: Dict[str, str], body: Optio
             data = b""
         return e.code, hdrs, data
     except urllib.error.URLError as e:
-        raise ServiceM8Error(0, f"Could not reach ServiceM8: {e.reason}") from e
+        never_connected = isinstance(e.reason, (ConnectionRefusedError, socket.gaierror))
+        if method != "GET" and not never_connected:
+            raise ServiceM8Error(
+                0,
+                "The connection dropped during a write, so it may or may not have been saved in ServiceM8. "
+                "Check in ServiceM8 (or with a list command) before trying again.",
+                maybe_saved=True,
+            ) from None
+        raise ServiceM8Error(0, f"Could not reach ServiceM8: {e.reason}") from None
     except (OSError, socket.timeout, http.client.HTTPException) as e:
         if method != "GET":
             raise ServiceM8Error(
                 0,
                 "The connection dropped during a write, so it may or may not have been saved in ServiceM8. "
                 "Check in ServiceM8 (or with a list command) before trying again.",
+                maybe_saved=True,
             ) from None
         raise ServiceM8Error(0, f"The connection to ServiceM8 dropped ({type(e).__name__}). Try again.") from None
 
@@ -217,6 +227,7 @@ class ServiceM8Client:
                         "ServiceM8 had a server error during a write, so it may or may not have been saved. "
                         "Check before trying again.",
                         text[:300],
+                        maybe_saved=True,
                     )
                 raise ServiceM8Error(status, "ServiceM8 had a server error. Try again shortly.", text[:300])
             if 300 <= status < 400:
